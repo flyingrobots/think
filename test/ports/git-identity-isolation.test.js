@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -8,27 +9,31 @@ import { createHermeticThinkEnv, repoRoot } from '../fixtures/runtime.js';
 import { createTempDir } from '../fixtures/tmp.js';
 
 /**
- * Think commits as `think <think@local.invalid>` so a mind's history is
- * attributable to the agent rather than to whoever happened to run it. That
- * identity used to be installed by writing `user.name` and `user.email` into the
- * target repository's config.
+ * Think owns no Git identity, and these tests exist to keep it that way.
  *
- * Persisting it there is the problem. `ensureGitRepo` accepts whatever directory
- * it is handed, so pointing Think at a directory that is already a Git
- * repository — a source checkout reached through `THINK_REPO_DIR`, say —
- * silently rewrote that repository's committer identity. The damage outlives the
- * process: every later commit made by hand in that checkout is authored as
- * `think@local.invalid`, which no forge can attribute to a real account, and
- * signature verification fails for every one of them.
+ * Commits in a mind are made by git-warp, not by Think — no `commit`,
+ * `commit-tree`, `write-tree`, `hash-object` or `update-ref` appears anywhere in
+ * `src/`. Supplying an author was never Think's job, and both mechanisms tried
+ * for it did damage. Writing `user.name` and `user.email` into the target
+ * repository rewrote the committer identity of whatever directory Think was
+ * handed, so a `THINK_REPO_DIR` aimed at a source checkout left every later
+ * commit made by hand in it misattributed. Injecting `-c` overrides persisted
+ * nothing, but still relabelled a person's own memory as an address that is not
+ * theirs.
  *
- * The identity is per-invocation state, not repository state, so these tests pin
- * both halves: Think still commits as the agent, and it never edits the host
- * repository's stored identity.
+ * Nothing reads the author back, so the identity was never load-bearing. A mind
+ * commits as whoever Git says the operator is.
+ *
+ * The regression these pin is any return of imposed identity: a stored `user.*`
+ * in a repository Think touched, or a mind commit whose author is not the
+ * ambient one.
  */
 
 const HOST_NAME = 'Host Developer';
 const HOST_EMAIL = 'host@example.com';
-const THINK_IDENTITY = 'think <think@local.invalid>';
+const OPERATOR_NAME = 'Real Operator';
+const OPERATOR_EMAIL = 'operator@example.com';
+const OPERATOR = `${OPERATOR_NAME} <${OPERATOR_EMAIL}>`;
 const CLI = path.join(repoRoot, 'bin', 'think.js');
 
 function git(cwd, args) {
@@ -89,59 +94,61 @@ test('ensureGitRepo writes no identity into a repository it creates either', asy
   );
 });
 
-test('a real capture commits as the agent with no identity available anywhere', async () => {
+/**
+ * Give the operator an identity the ordinary way — a global git config — and
+ * run a real capture against a mind of their own. Think must neither replace
+ * that identity nor need to know it exists.
+ */
+async function captureWithOperatorIdentity() {
   const homeDir = await createTempDir('think-agent-ident-');
   const mindDir = path.join(homeDir, 'mind');
+  const globalConfig = path.join(homeDir, 'gitconfig');
 
-  // Strip every source of ambient identity: no repository config (the mind is
-  // created fresh and nothing writes user.* into it), no global or system
-  // config, and no GIT_AUTHOR_*/GIT_COMMITTER_* in the environment. If the
-  // runner's -c arguments were removed, git would refuse to commit and the
-  // capture would fail outright — which is the regression this pins.
+  writeFileSync(globalConfig, `[user]\n\tname = ${OPERATOR_NAME}\n\temail = ${OPERATOR_EMAIL}\n`);
+
   const captured = spawnSync(process.execPath, [CLI, 'identity check'], {
     cwd: repoRoot,
     encoding: 'utf8',
-    env: stripIdentityEnv(createHermeticThinkEnv({
-      homeDir,
-      upstreamUrl: '',
-      extraEnv: { THINK_REPO_DIR: mindDir },
-    })),
+    env: {
+      ...createHermeticThinkEnv({
+        homeDir,
+        upstreamUrl: '',
+        extraEnv: { THINK_REPO_DIR: mindDir },
+      }),
+      GIT_CONFIG_GLOBAL: globalConfig,
+      GIT_CONFIG_SYSTEM: '/dev/null',
+    },
   });
+
+  return { mindDir, captured };
+}
+
+test('a real capture commits as the operator, not as anything Think chose', async () => {
+  const { mindDir, captured } = await captureWithOperatorIdentity();
 
   assert.equal(
     captured.status,
     0,
-    `Capture failed with no ambient git identity: ${captured.stderr || captured.stdout}`
+    `Capture failed: ${captured.stderr || captured.stdout}`
   );
 
-  const authors = git(mindDir, ['log', '--all', '--format=%an <%ae>|%cn <%ce>']);
-  const lines = authors.split('\n').filter(Boolean);
+  const lines = git(mindDir, ['log', '--all', '--format=%an <%ae>|%cn <%ce>'])
+    .split('\n')
+    .filter(Boolean);
 
   assert.ok(lines.length > 0, 'Expected the capture to have written commits.');
   for (const line of lines) {
     assert.equal(
       line,
-      `${THINK_IDENTITY}|${THINK_IDENTITY}`,
-      `Every mind commit must be authored and committed as ${THINK_IDENTITY}.`
+      `${OPERATOR}|${OPERATOR}`,
+      'A mind records its operator\'s own thinking, so its commits carry the '
+      + 'operator\'s identity. An imposed author has returned if this fails.'
     );
   }
 
   assert.equal(
     readLocalConfig(mindDir, 'user.email'),
     null,
-    'The capture must not have persisted an identity to get itself committed.'
+    'Think must not have written an identity into the mind to achieve that.'
   );
 });
-
-/** Remove every ambient identity source so only the runner's -c args remain. */
-function stripIdentityEnv(env) {
-  const copy = { ...env };
-  for (const key of Object.keys(copy)) {
-    if (/^(GIT_AUTHOR_|GIT_COMMITTER_)/u.test(key) || key === 'EMAIL') {
-      delete copy[key];
-    }
-  }
-  copy.GIT_CONFIG_GLOBAL = '/dev/null';
-  copy.GIT_CONFIG_SYSTEM = '/dev/null';
-  return copy;
-}
