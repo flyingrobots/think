@@ -19,9 +19,12 @@ Release discipline:
   commits stay cryptographically valid — what breaks is attribution: `.invalid`
   is a reserved TLD, so no forge can match the address to an account, and GitHub
   reports them `verified: false` with reason `no_user`, which a branch rule
-  requiring signed commits then treats as unsigned. The identity now travels per
-  invocation via `-c`, which covers both the direct git path and git-warp's
-  runner and leaves nothing behind
+  requiring signed commits then treats as unsigned. Think now supplies no
+  identity at all: mind commits carry the operator's own configured identity
+- changed `@git-stunts/plumbing` from 3.0.3 to 3.3.3, whose environment policy
+  passes `HOME` and `GIT_CONFIG_GLOBAL` through to git, so git can read the
+  operator's own configuration instead of fabricating an identity from the
+  account name and hostname
 - added `THINK_CAPTURE_FOLLOWTHROUGH_TIMEOUT_MS` so operators on cold or slow
   repositories can raise the post-capture derived-work budget; an unusable value
   falls back to the 6s default, and an over-range value is clamped to the 32-bit
