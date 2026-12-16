@@ -19,14 +19,23 @@ function resolveGitBinary() {
 
 export const GIT_BINARY = resolveGitBinary();
 
+/**
+ * Think owns no Git identity.
+ *
+ * Commits in a mind are created by git-warp, not by Think — no `commit`,
+ * `commit-tree`, `write-tree`, `hash-object` or `update-ref` appears anywhere in
+ * this codebase. Supplying an author was therefore never Think's job, and every
+ * mechanism for doing it caused harm or noise: writing `user.name` and
+ * `user.email` into the target repository rewrote the committer identity of
+ * whatever directory Think was pointed at, and injecting `-c` overrides
+ * relabelled a person's own memory as an unattributable address.
+ *
+ * Nothing reads the author back — no surface queries `%an`, `%ae`, `%cn` or
+ * `%ce` — so the identity was never load-bearing, only imposed. A mind now
+ * commits as whoever Git says the operator is, which is what a private record of
+ * one's own thinking should say.
+ */
 export const THINK_GIT_CONFIG_ARGS = Object.freeze(['-c', 'core.fsmonitor=false']);
-
-const DEFAULT_GIT_ENV = {
-  GIT_AUTHOR_NAME: 'think',
-  GIT_AUTHOR_EMAIL: 'think@local.invalid',
-  GIT_COMMITTER_NAME: 'think',
-  GIT_COMMITTER_EMAIL: 'think@local.invalid',
-};
 
 const NON_INTERACTIVE_PUSH_ENV = {
   GIT_TERMINAL_PROMPT: '0',
@@ -44,8 +53,6 @@ export async function ensureGitRepo(repoDir) {
   }
 
   setFsmonitorDisabled(repoDir);
-  runGit(['-C', repoDir, 'config', 'user.name', DEFAULT_GIT_ENV.GIT_AUTHOR_NAME]);
-  runGit(['-C', repoDir, 'config', 'user.email', DEFAULT_GIT_ENV.GIT_AUTHOR_EMAIL]);
 }
 
 export function setFsmonitorDisabled(repoDir) {
@@ -196,7 +203,6 @@ function runGitPush(repoDir, upstreamUrl, graphName, signal) {
       {
         env: {
           ...process.env,
-          ...DEFAULT_GIT_ENV,
           ...NON_INTERACTIVE_PUSH_ENV,
         },
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -302,10 +308,7 @@ function buildPushError(message, details = {}) {
 function runGit(args, options = {}) {
   const result = spawnSync(GIT_BINARY, withThinkGitConfig(args), {
     encoding: 'utf8',
-    env: {
-      ...process.env,
-      ...DEFAULT_GIT_ENV,
-    },
+    env: process.env,
     ...options,
   });
 

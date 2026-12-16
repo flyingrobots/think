@@ -12,6 +12,19 @@ Release discipline:
 
 ## Unreleased
 
+- fixed Think rewriting the committer identity of any Git repository it was
+  pointed at: `ensureGitRepo` wrote `user.name` and `user.email` into the target
+  repo, so a `THINK_REPO_DIR` aimed at a source checkout left every later commit
+  made by hand in it authored as `think@local.invalid`. The signatures on those
+  commits stay cryptographically valid — what breaks is attribution: `.invalid`
+  is a reserved TLD, so no forge can match the address to an account, and GitHub
+  reports them `verified: false` with reason `no_user`, which a branch rule
+  requiring signed commits then treats as unsigned. Think now supplies no
+  identity at all: mind commits carry the operator's own configured identity
+- changed `@git-stunts/plumbing` from 3.0.3 to 3.3.3, whose environment policy
+  passes `HOME` and `GIT_CONFIG_GLOBAL` through to git, so git can read the
+  operator's own configuration instead of fabricating an identity from the
+  account name and hostname
 - added `THINK_CAPTURE_FOLLOWTHROUGH_TIMEOUT_MS` so operators on cold or slow
   repositories can raise the post-capture derived-work budget; an unusable value
   falls back to the 6s default, and an over-range value is clamped to the 32-bit
